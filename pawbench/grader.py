@@ -288,12 +288,19 @@ def _call_openai_compatible_api(
     timeout_seconds: float = DEFAULT_JUDGE_TIMEOUT_SECONDS,
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
-    payload = json.dumps({
+    request_body = {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
-        "temperature": 0.0,
-        "max_tokens": 20480,
-    }).encode("utf-8")
+    }
+    model_slug = model.split("/", 1)[-1].lower()
+    uses_completion_tokens = bool(
+        re.match(r"^(?:gpt-5(?:[.-]|$)|o[134](?:[.-]|$)|chat-latest$)", model_slug)
+    )
+    if not uses_completion_tokens:
+        request_body["temperature"] = 0.0
+    token_limit_key = "max_completion_tokens" if uses_completion_tokens else "max_tokens"
+    request_body[token_limit_key] = 20480
+    payload = json.dumps(request_body).encode("utf-8")
 
     req = urllib.request.Request(
         url, data=payload,
