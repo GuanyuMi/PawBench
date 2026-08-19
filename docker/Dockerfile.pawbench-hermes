@@ -5,7 +5,7 @@
 # the same environment (Chromium, X11/XFCE4, Chinese fonts, Python deps).
 #
 # Build:
-#   docker build -f docker/Dockerfile.hermes -t hermes-bench:latest .
+#   docker build -f docker/Dockerfile.pawbench-hermes -t hermes-bench:latest .
 #
 # This image is used as the FROM base for:
 #   docker/Dockerfile.pawbench-hermes

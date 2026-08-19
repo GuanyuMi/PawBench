@@ -19,6 +19,10 @@ _SERVER_URL = "http://127.0.0.1:8088"
 # Default qwenpaw package version to install when the binary is absent from
 # the image.  Override per-task via agent config key "qwenpaw_version".
 _DEFAULT_QWENPAW_VERSION = "1.1.3"
+# QwenPaw 1.1.3 imports ACP response types removed in agent-client-protocol
+# 0.11.0. Pin the last compatible release instead of allowing pip to resolve
+# an incompatible transitive dependency.
+_DEFAULT_ACP_VERSION = "0.10.1"
 
 # Map our ProviderType to qwenpaw's builtin provider IDs and chat_model values.
 # Builtin providers are pre-registered in qwenpaw; only api_key / model need to
@@ -96,6 +100,7 @@ class QwenPawAgent(ContainerAgent):
     async def install(self, environment: BaseEnvironment) -> None:
         want_ver = self._qwenpaw_version
         pkg_spec = f"qwenpaw=={want_ver}"
+        acp_spec = f"agent-client-protocol=={_DEFAULT_ACP_VERSION}"
 
         check = await environment.execute_command(
             "command -v qwenpaw || command -v copaw",
@@ -104,12 +109,13 @@ class QwenPawAgent(ContainerAgent):
         if check.get("returncode", 1) == 0 and check.get("stdout", "").strip():
             # Binary present — verify the installed version matches what we want.
             ver_check = await environment.execute_command(
-                f"python3 -c \"import qwenpaw; print(qwenpaw.__version__)\" 2>/dev/null || "
-                f"pip show qwenpaw 2>/dev/null | grep '^Version:' | awk '{{print $2}}'",
+                "python3 -c \"from importlib.metadata import version; "
+                "print(version('qwenpaw') + ' ' + version('agent-client-protocol'))\" "
+                "2>/dev/null",
                 timeout=15,
             )
             installed_ver = (ver_check.get("stdout") or "").strip()
-            if installed_ver == want_ver:
+            if installed_ver == f"{want_ver} {_DEFAULT_ACP_VERSION}":
                 # Correct version already present — just ensure 'copaw' alias.
                 await self._ensure_copaw_alias(environment)
                 return
@@ -120,10 +126,24 @@ class QwenPawAgent(ContainerAgent):
             "DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-pip git curl",
             timeout=120,
         )
-        await environment.execute_command(
-            f"pip install '{pkg_spec}' --quiet 2>&1 | tail -5",
+        install_result = await environment.execute_command(
+            f"pip install '{pkg_spec}' '{acp_spec}' --quiet",
             timeout=600,
         )
+        if not install_result.get(
+            "success", install_result.get("returncode", 1) == 0
+        ):
+            output = "\n".join(
+                part for part in (
+                    install_result.get("stdout", ""),
+                    install_result.get("stderr", ""),
+                )
+                if part
+            ).strip()
+            raise RuntimeError(
+                f"Failed to install {pkg_spec} with {acp_spec}"
+                + (f":\n{output}" if output else "")
+            )
         await self._ensure_copaw_alias(environment)
 
     async def _ensure_copaw_alias(self, environment: BaseEnvironment) -> None:
@@ -359,10 +379,22 @@ cli()
             "    echo '[qwenpaw-server] ready' && break; "
             "  sleep 1; "
             "done; "
-            f"curl -sf {_SERVER_URL}/api/version >/dev/null 2>&1 || "
-            "  echo '[qwenpaw-server] WARNING: server may not be ready'"
+            f"if ! curl -sf {_SERVER_URL}/api/version >/dev/null 2>&1; then "
+            "  echo '[qwenpaw-server] ERROR: server failed to become ready'; "
+            "  sed -n '1,200p' /tmp/qwenpaw_server.log 2>/dev/null; "
+            "  exit 1; "
+            "fi"
         )
-        await environment.execute_command(server_cmd, timeout=90)
+        result = await environment.execute_command(server_cmd, timeout=90)
+        if not result.get("success", result.get("returncode", 1) == 0):
+            output = "\n".join(
+                part for part in (result.get("stdout", ""), result.get("stderr", ""))
+                if part
+            ).strip()
+            raise RuntimeError(
+                "QwenPaw server failed to start on 127.0.0.1:8088"
+                + (f":\n{output}" if output else "")
+            )
 
     # ── run ───────────────────────────────────────────────────────────────────
 

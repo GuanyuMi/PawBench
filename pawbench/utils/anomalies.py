@@ -122,9 +122,25 @@ def _check_empty_transcript(exec_r, notes, transcript_text, stderr):
 
 
 def _check_short_transcript(exec_r, notes, transcript_text, stderr):
-    tlen = exec_r.get("transcript_length", 0)
-    if 0 < tlen < 5:
-        return f"Very short transcript ({tlen} entries) — agent may have crashed immediately after starting"
+    """Detect an agent that never produced an assistant response.
+
+    A short but otherwise valid trajectory is not itself an infrastructure
+    failure.  This rule is reserved for the case where the user's prompt was
+    recorded but no assistant message was recorded at all.
+    """
+    transcript = exec_r.get("transcript", [])
+    if not isinstance(transcript, list):
+        return None
+
+    roles = [
+        entry.get("message", {}).get("role")
+        for entry in transcript
+        if isinstance(entry, dict)
+        and entry.get("type") == "message"
+        and isinstance(entry.get("message"), dict)
+    ]
+    if "user" in roles and "assistant" not in roles:
+        return "User prompt was recorded but the agent produced no assistant response"
     return None
 
 

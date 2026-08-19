@@ -3,6 +3,8 @@ FROM python:3.11-slim
 # ── Pinned agent version ───────────────────────────────────────────────────────
 # Keep in sync with _DEFAULT_QWENPAW_VERSION in pawbench/agents/impl/qwenpaw_agent.py.
 ARG QWENPAW_VERSION=1.1.3
+# QwenPaw 1.1.3 requires ACP response types removed in ACP 0.11.0.
+ARG AGENT_CLIENT_PROTOCOL_VERSION=0.10.1
 
 # ── Node.js version ────────────────────────────────────────────────────────────
 # CoPaw-Pro uses node:slim as its base image.  Many QwenClawBench tasks execute
@@ -71,7 +73,9 @@ ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV COPAW_RUNNING_IN_CONTAINER=1
 
 # ── qwenpaw agent ─────────────────────────────────────────────────────────────
-RUN pip install --no-cache-dir "qwenpaw==${QWENPAW_VERSION}"
+RUN pip install --no-cache-dir \
+    "qwenpaw==${QWENPAW_VERSION}" \
+    "agent-client-protocol==${AGENT_CLIENT_PROTOCOL_VERSION}"
 
 # ── Common Python packages used across QwenClawBench tasks ────────────────────
 # Pre-installing these avoids per-task pip install waits and network failures.
@@ -116,6 +120,7 @@ ENV PYTHONPATH=/opt/copawbench
 RUN ossutil --version
 RUN cd /opt/copawbench && python3 -c "import pawbench; print('pawbench runner OK')"
 RUN qwenpaw --version 2>/dev/null || echo "qwenpaw ${QWENPAW_VERSION} installed"
+RUN python3 -c "import qwenpaw.app._app; print('qwenpaw app import OK')"
 RUN node --version && npm --version
 RUN python3 -c "import requests, yaml, pandas, numpy; print('Python deps OK')"
 RUN chromium --version 2>/dev/null || chromium-browser --version 2>/dev/null || echo "[warn] chromium not found"
